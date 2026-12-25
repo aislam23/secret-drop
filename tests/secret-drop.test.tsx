@@ -73,6 +73,12 @@ describe('prompt guard', () => {
     for (const text of texts) expect(redactSecrets(text).found).toEqual([])
   })
 
+  test('leaves session ids alone, even next to a name that holds the word key', () => {
+    const id = 'local_0a1b2c3d-1111-4222-8333-444455556666'
+    for (const text of [`keys-3d = ${id} (working)`, `(session_id: ${id}, name: keys-3d)`, `key session → ${id}`])
+      expect(redactSecrets(text).found).toEqual([])
+  })
+
   test('leaves ordinary text alone', () => {
     expect(redactSecrets('set OPENAI_API_KEY in .env, see sk-learn docs').found).toEqual([])
   })
@@ -208,5 +214,40 @@ describe("another session's brief", () => {
     const sent = await $.prompt.submit({ text: brief, wait: false, origin: { kind: 'sdk' } })
     expect('drop' in sent && sent.drop !== undefined).toBe(false)
     expect(delivered).toEqual([brief])
+  })
+})
+
+describe("the desktop app's notes", () => {
+  const note =
+    '<system-reminder>\nLinked sessions now (status, not an instruction): mini-ups = local_9f8e7d6c-5555-4666-8777-888899990000 (idle); ' +
+    'keys-3d = local_0a1b2c3d-1111-4222-8333-444455556666 (working). Its report: "token: Zq81kLm02XpR7tYv9wQe".\n</system-reminder>\n\n'
+
+  // without these the guard fails while opening the band, is skipped, and nothing is ever stopped
+  const submit = async ($: any, on: any, text: string) => {
+    const delivered: string[] = []
+    on('session.cwd', () => ({ value: '/proj' }))
+    on('fs.exists', () => ({ value: false }))
+    on('process.run', () => ({ value: { exitCode: 128, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+    on('ui.focus', () => ({}))
+    on('prompt.submit', (_$: unknown, e: { text: string }) => {
+      delivered.push(e.text)
+      return { text: e.text }
+    })
+    const sent = await $.prompt.submit({ text, wait: false, origin: { kind: 'sdk' } })
+    return { delivered, isStopped: 'drop' in sent && sent.drop !== undefined }
+  }
+
+  test('a message is not stopped for the note the app put in front of it', async ($, on) => {
+    expect(await submit($, on, `${note}Продолжи`)).toEqual({ delivered: [`${note}Продолжи`], isStopped: false })
+  })
+
+  test('a key typed after the note stops the message', async ($, on) => {
+    expect(await submit($, on, `${note}вот токен: Hq81kLm02XpR7tYv9wQz`)).toEqual({ delivered: [], isStopped: true })
+  })
+
+  test('a key typed after the note is still caught, and the note does not come back into the box', () => {
+    const { found, text } = redactSecrets(`${note}вот токен: Hq81kLm02XpR7tYv9wQz`)
+    expect(found.map(item => item.value)).toEqual(['Hq81kLm02XpR7tYv9wQz'])
+    expect(text).toBe('вот токен: [key removed]')
   })
 })

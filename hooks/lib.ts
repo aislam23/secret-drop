@@ -94,13 +94,24 @@ const isLooseSecret = (s: string) =>
   /[A-Za-z]/.test(s) &&
   (s.match(/[0-9]/g)?.length ?? 0) >= 3 &&
   !/^[0-9a-f]{40}$/i.test(s) &&
-  !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s) &&
+  // a UUID, bare or behind a word: the desktop app's session ids are local_<uuid>
+  !/^(?:[a-z]+_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s) &&
   !/^[A-Z0-9_]+$/.test(s) // an UPPER_CASE_NAME is a variable name, not its value
 
-/** Finds token-shaped strings and returns the text with each one cut out. */
-export function redactSecrets(text: string): { found: Found[]; text: string } {
+/**
+ * Notes the desktop app puts in front of what a person typed: linked sessions, their reports. They
+ * arrive in the same prompt under the same origin, and the app adds them again to every next message,
+ * so a match inside one would block the session for good.
+ */
+const APP_NOTES = /^(?:\s*<(system-reminder|side-sessions-event)>[\s\S]*?<\/\1>)+\s*/
+
+/**
+ * Finds token-shaped strings in what the person typed and returns that text with each one cut out.
+ * The app's leading notes are neither searched nor returned: the text goes back into the input box.
+ */
+export function redactSecrets(prompt: string): { found: Found[]; text: string } {
   const found: Found[] = []
-  let out = text
+  let out = prompt.replace(APP_NOTES, '')
   for (const { kind, name, re } of PATTERNS) {
     out = out.replace(re, value => {
       const placeholder = `[${kind} key removed]`
